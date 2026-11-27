@@ -22,7 +22,7 @@ go on.
 ├── requirements.txt
 ├── src/
 │   ├── data.py            # loading
-│   ├── preprocessing.py   # cleaning, preprocessing + development/test split
+│   ├── preprocessing.py   # cleaning, preprocessing, anomaly score (AnomalyScore) + development/test split
 │   ├── model.py           # models, feature selection (VoteSelector) and build_pipeline()
 │   ├── tuning.py          # Optuna tuning + nested cross-validation
 │   ├── evaluate.py        # metrics, cross-validation, fairness check, corrected t-test
@@ -30,6 +30,7 @@ go on.
 │   └── predict.py         # predictions for new, label-free data with the final model
 ├── results/               # created automatically -- COMPAS: one report per run + runs.csv
 ├── results_adult/         # created automatically -- Adult: one report per run + runs.csv
+├── notebooks/             # my own analysis notebooks (week 11: do the most unusual people reoffend more?)
 ├── predictions/           # adult_new_predictions.csv (id, probability, 0/1 prediction)
 └── data/
     ├── compas_two_year_recidivism.csv
@@ -54,6 +55,7 @@ This table is updated after each practical class, so you can always see what cha
 | 8 | XGBoost & feature selection | XGBoost added to `src/model.py`; feature selection (`VoteSelector`) as a learned step inside the pipeline, between preprocessing and the model, with `min_votes` tuned together with the model; cache folder (`memory=`) so tuning doesn't refit preprocessing and selection in every trial; `compare_runs.py` compares two runs with the corrected t-test |
 | 9 | Beyond COMPAS (option A: Adult) | The pipeline runs on a second dataset with its own config (`python main.py config_adult.yaml`; `config.yaml` stays the default); fairness report made general (COMPAS's reference score moved to the config); placeholder tokens cleaned in every text column; `src/predict.py` predicts new, label-free data (`predictions/adult_new_predictions.csv`); `compare_runs.py` takes the scoreboard path as an argument; `check_cleaning.py` checks missing values after cleaning |
 | 10 | Missing values & deployment | Numeric imputer as a config option (`numeric_strategy`: median, mean, knn, iterative, random_forest), scaled before imputing; imputer shown in the terminal, the scoreboard and the report header; `main.py` saves the final fitted pipeline to `models/model.joblib`; new `predict.py` predicts a new CSV without retraining |
+| 11 | Outliers & the anomaly score | `AnomalyScore` step in `src/preprocessing.py` (Isolation Forest or LOF, fitted on each fold's training rows) appends how unusual each person is as one more feature, between preprocessing and feature selection; `anomaly` section in `config.yaml` (`none` by default, also in `config_adult.yaml`); anomaly method shown in the terminal, the scoreboard and the report header; `notebooks/notebook_w11.ipynb` checks whether the most unusual people reoffend more |
 
 ## Environment setup
 

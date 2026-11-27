@@ -57,6 +57,12 @@ preprocessing:
     max_iter: 10                        # for iterative imputer, if used
     n_estimators: 50                     # for iterative imputer with random forest, if used   
 
+# Week 11: anomaly detection step 
+anomaly:
+  method: "none"          # none | isolation_forest | lof
+  n_neighbors: 20         # lof: larger than the largest group of identical rows
+  random_state: 42        # isolation_forest
+
 # Week 8: learned step between preprocessing and the model: keeps the features that at least
 # min_votes of three models (random forest, gradient boosting, L1 logistic regression) choose.
 feature_selection:

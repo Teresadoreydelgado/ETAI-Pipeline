@@ -1,5 +1,65 @@
 20260670 Teresa Maria d'Orey Delgado
 
+# WEEK 11 PROGRESS
+
+## Outliers and the anomaly score
+
+This week was about people who look "strange" in the data. Invalid is not the same as extreme, and extreme is not the same as anomalous: an age of 150 breaks a rule (the validity rules already turn it into a missing value), 38 priors is a valid value far in the tail of one column, and an anomaly is a rare combination of plausible values (for example, 18 years old with several juvenile crimes and priors). The people with 30+ priors are real people with long records, not errors, so they are not deleted (and a model in production cannot delete a new person). Instead, the question is: how unusual is each person, and is that useful to the model? A new learned step, `AnomalyScore`, appends one column, `anomaly_score`, right after preprocessing. It uses an **Isolation Forest** (the theory's s(x): about 0.5 for ordinary rows, close to 1 for anomalies) or the **Local Outlier Factor** (LOF, about 1 for ordinary rows; `n_neighbors` = 20, larger than the largest group of identical rows). Like the imputer and the encoder, the detector is fitted only on the training rows of each fold and then scores the validation rows and new people. It is switched on or off in `config.yaml` (`anomaly.method`: none, isolation_forest or lof).
+
+### Pipeline progress
+
+| Week | Pipeline improvements |
+|---|---|
+| W10 | Numeric imputer as a config option (median, mean, knn, iterative, random_forest), scaled before imputing; imputer shown in the terminal, the scoreboard and the report header; `main.py` saves the final pipeline (`models/model.joblib`); `predict.py` predicts a new CSV without retraining |
+| W11 | `AnomalyScore` step (Isolation Forest or LOF, fitted on each fold's training rows) appends how unusual each person is as one more feature, between preprocessing and feature selection; `anomaly` section in `config.yaml` (`none` by default, also in `config_adult.yaml`); anomaly method shown in the terminal, the scoreboard and the report header; `notebooks/notebook_w11.ipynb` checks whether the most unusual people reoffend more |
+
+### My guess (before running)
+
+I think the people who reoffend are more often among the outliers, because the most unusual people are those with many priors or juvenile crimes at a young age. But not every reoffender is an outlier: most of them are ordinary cases. I don't expect the anomaly score to improve the model: it is computed from the same columns the model already sees (mainly age and priors_count), so it adds no new information, and it may even make the model overfit a little.
+
+### Do the most unusual people reoffend more?
+
+`notebooks/notebook_w11.ipynb` uses my own pipeline (same data, cleaning and locked test set as `main.py`, my `AnomalyScore` class) to score every development row and compare the 5% most unusual people with everyone else:
+
+| Detector | Top 5% reoffend | Everyone else |
+|---|---|---|
+| Isolation Forest | 58% (290 people) | 44% |
+| LOF (k = 20) | 52% (289 people) | 45% |
+
+Yes: the most unusual people reoffend more, especially with the Isolation Forest, which isolates people with extreme combinations of counts (many priors and juvenile crimes).
+
+### Does the anomaly score help the model?
+
+XGBoost untuned, feature selection on (`min_votes=2`), median imputer, 5-fold CV on the development set. Only `anomaly.method` changes between runs. Each method was compared with `none` using the corrected paired t-test (`compare_runs.py`).
+
+| anomaly method | Run | ROC-AUC (mean ± std) | Train-validation gap | Features kept (final model) | vs none (corrected t-test) |
+|---|---|---|---|---|---|
+| **none** | 20261127_145248 | 0.706 ± 0.015 | +0.062 | age, priors_count (2 of 10) | - |
+| isolation_forest | 20261127_145046 | 0.686 ± 0.015 | +0.076 | age, priors_count (2 of 11) | −0.021, wins 1/5, p = 0.107 |
+| lof | 20261127_145219 | 0.699 ± 0.021 | +0.066 | age, priors_count (2 of 11) | −0.007, wins 0/5, p = 0.235 |
+
+With `none`, the result is exactly the same as in Week 10 (0.706 ± 0.015), so the new step changes nothing when it is off.
+
+**Was my guess right?** Yes, on both points. The most unusual people do reoffend more (58% and 52% vs about 45%), but the score did not help the model: with both detectors the ROC-AUC went down and the train-validation gap went up, so the model learned more from the training folds and generalised worse. The differences are not significant (p > 0.05), but the score never really wins (1/5 and 0/5 folds). The reason is that the score is built from the same columns the model already has: the most unusual people are mostly those with many priors, and the model already sees `priors_count` directly. The score is only a mixed version of information the model already has. Inside the CV, the feature selection kept `anomaly_score` (in all 5 folds with the Isolation Forest and in 4 of 5 with LOF) and XGBoost overfitted to it. In the final model, fitted on all development rows, the selection dropped it, which is why "Features kept" shows only age and priors_count. I keep **`method: "none"`**.
+
+### Predicting new data
+
+```bash
+python predict.py data/compas_new_people.csv predictions.csv
+```
+
+It still predicts 20 rows (`20 rows predicted -> predictions.csv`), and `predict.py` did not change: when the method is not `none`, the saved pipeline already contains the fitted detector. Since the last run was `none`, the saved model is the same as in Week 10 and so are the predictions (for example, 900004: 0.636; 900012: 0.951).
+
+### Conclusions
+
+- **Outliers are not errors:** extreme but valid people are exactly the ones the model must recognise, so they are kept. The question is not "how do I remove them?" but "how unusual is each person, and is that useful?".
+- **Unusual people reoffend more, but that is not new information:** the anomaly score is computed from the same columns the model already uses, so it did not improve the ROC-AUC and made the model overfit a little.
+- **The two detectors look for different things:** the Isolation Forest finds people far from everyone (extreme combinations of counts), while LOF finds people in a less dense area than their neighbours. LOF was less harmful here, but neither helped.
+- **Fairness got worse with the score:** the false positive rate for African-American defendants went from 0.29 (none) to 0.31 (LOF) and 0.34 (Isolation Forest), against 0.19, 0.20 and 0.22 for Caucasian defendants. Another reason to leave it out.
+- **Every learned step stays inside the pipeline:** the detector is fitted on each fold's training rows only, so the CV estimate stays honest and new people are scored without retraining.
+
+**Final reported result:** XGBoost (untuned) with feature selection, median imputation and no anomaly score reached a ROC-AUC of 0.706 ± 0.015 using 2 features (age, priors_count). Adding the anomaly score (Isolation Forest 0.686, LOF 0.699) did not help (p ≥ 0.107).
+
 # WEEK 10 PROGRESS
 
 ## Missing values and deployment

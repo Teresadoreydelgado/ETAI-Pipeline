@@ -67,13 +67,17 @@ def main(config_path: str = "config.yaml"):
     print(f"Config: {config_path}")
     imputer = config["preprocessing"].get("imputation", {}).get("numeric_strategy", "median")
     print(f"Model: {model_type}   |   selection metric: {selection_metric}   |   "
-        f"{cv_config['n_splits']}-fold CV   |   numeric imputer: {imputer}")
+        f"{cv_config['n_splits']}-fold CV   |   numeric imputer: {imputer}   |   "
+        f"anomaly score: {config.get('anomaly', {}).get('method', 'none')}")
     print(f"Data: {len(X_dev)} development rows    |   {len(X_test)} test rows locked away (not used)")
 
     selection_config = config.get("feature_selection") or {}
     selection_enabled = selection_config.get("enabled", False)
     cache_dir = tempfile.mkdtemp(prefix="pipeline_cache_")
-    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir)
+    anomaly_config = config.get("anomaly") or {}  # Week 11: read anomaly detection settings
+    anomaly_method = anomaly_config.get("method", "none")
+    pipeline = build_pipeline(config["preprocessing"], config["model"], selection_config, memory=cache_dir,
+                              anomaly_config=anomaly_config)
     floor_pipeline = build_pipeline(config["preprocessing"], {"type": "dummy"})
     floor_scores, _ = cross_validate_pipeline(floor_pipeline, X_dev, y_dev, cv,
                                             {selection_metric: scorers[selection_metric]}, selection_metric, n_jobs)
@@ -141,6 +145,8 @@ def main(config_path: str = "config.yaml"):
     joblib.dump(pipeline, model_path)
 
     feature_names = pipeline.named_steps["prep"].get_feature_names_out()
+    if "anomaly" in pipeline.named_steps:  # Week 11: include the additional feature name
+        feature_names = pipeline.named_steps["anomaly"].get_feature_names_out(feature_names)
     if selection_enabled:
         kept = feature_names[pipeline.named_steps["select"].get_support()]
         selection_label = f"vote, min_votes={pipeline.named_steps['select'].min_votes}"
@@ -151,7 +157,7 @@ def main(config_path: str = "config.yaml"):
     report += features_line + "\n"
 
     row = {"run": run, "data": config["data"]["path"], "model": model_type, "tuned": tuning_enabled,
-        "feature_selection": selection_label, "imputer": imputer,
+        "feature_selection": selection_label, "imputer": imputer, "anomaly": anomaly_method,
         "encoder": config["preprocessing"]["encoder"], "scaler": config["preprocessing"]["scaler"],
         "params": str(config["model"].get("params")), "tuned_params": str(study.best_params) if tuning_enabled else "",
         "metric": selection_metric, "mean": final_scores["validation"].mean(),
@@ -160,7 +166,7 @@ def main(config_path: str = "config.yaml"):
     runs = save_scores(config.get("output", {}).get("scoreboard", "results/runs.csv"), row)
     same = runs[(runs["data"] == row["data"]) & (runs["metric"] == selection_metric)]
     board = (same.sort_values("mean", ascending=False)
-        [["run", "model", "tuned", "feature_selection", "imputer", "encoder", "scaler", "mean", "std", "untuned", "floor"]]
+        [["run", "model", "tuned", "feature_selection", "imputer", "anomaly", "encoder", "scaler", "mean", "std", "untuned", "floor"]]
         .rename(columns={"mean": selection_metric})
             .to_string(index=False, float_format=lambda v: f"{v:.3f}"))
     print(f"\nScoreboard (runs on the same data and metric; best first)\n{board}")
