@@ -1,5 +1,62 @@
 20260670 Teresa Maria d'Orey Delgado
 
+# WEEK 13 PROGRESS
+
+## Explaining the model: permutation importance, SHAP and LIME
+
+This week the pipeline gained a new file, `src/explain.py`, which explains the final model (refit on all development rows) in two ways. **Global** (what drives the model overall?): permutation importance measures how much the ROC-AUC drops when one original column is shuffled, on the validation rows of each fold, so it shows what helps the model be right on new people; SHAP measures how much each feature moves the predicted probability (mean |SHAP|). **Local** (why did this person get this probability?): a SHAP waterfall (the average probability plus each feature's contribution gives the person's probability) and LIME (a small linear model fitted on fake people sampled around the person, with its fidelity R²). It is switched on in `config.yaml` (`explain.enabled`), `main.py` adds the text to the report, and all plots are saved in `results/explain_<run>/`. Nothing here changes the model or its score.
+
+Feature selection was turned **off** for this run. With selection on, the final model only receives `age` and `priors_count`, so SHAP could only rank those two. With it off, the model receives all 10 features and SHAP can rank them all. (Week 12, time-dependent data, had no required change to the pipeline, because COMPAS has no dates.)
+
+### Pipeline progress
+
+| Week | Pipeline improvements |
+|---|---|
+| W11 | `AnomalyScore` step (Isolation Forest or LOF, fitted on each fold's training rows) appends how unusual each person is as one more feature, between preprocessing and feature selection; `anomaly` section in `config.yaml`; anomaly method shown in the terminal, the scoreboard and the report header; `notebooks/notebook_w11.ipynb` |
+| W12 | No change to the pipeline (time-dependent data: COMPAS has no dates) |
+| W13 | `src/explain.py`: global explanations (permutation importance on each fold's validation rows, SHAP bar and beeswarm plots, both rankings side by side) and local explanations (SHAP waterfall and LIME for chosen ids) of the final model; `explain` section in `config.yaml`; called from `main.py` after the scoreboard, plots in `results/explain_<run>/`; `shap`, `lime` and `matplotlib` in `requirements.txt` |
+
+### Final model explained
+
+XGBoost (default hyperparameters), median imputer, no anomaly score, feature selection off, tuning off, 5-fold CV on the development set (run 20261212_182743): **ROC-AUC 0.724 ± 0.017**, train-validation gap +0.034.
+
+### Global: the 3 most important features
+
+| Rank | Permutation importance (drop in ROC-AUC, mean ± std over folds) | Mean \|SHAP\| (change in probability) |
+|---|---|---|
+| 1 | priors_count (0.146 ± 0.016) | priors_count (0.140) |
+| 2 | age (0.046 ± 0.008) | age (0.062) |
+| 3 | age_cat (0.018 ± 0.013) | age_cat (0.055) |
+
+**Same order?** Yes: `priors_count`, then `age`, then `age_cat` in both rankings, and the other 7 features are far behind (permutation importance ≤ 0.003, mean |SHAP| ≤ 0.015). What changes is the size of the third one, and that comes from what each method measures. Permutation importance asks "how much worse is the model without this column?": shuffling `age_cat` costs almost nothing (0.018, with a std of 0.013), because the model still has `age`, which carries the same information. SHAP asks "how much does this column move the prediction?": since `age` and `age_cat` are correlated, the model splits the effect of age between them, and `age_cat` gets almost as much credit as `age` (0.055 vs 0.062). So `age_cat` is used by the model but redundant for the score, and age as a whole (both columns together) matters more than either column alone shows.
+
+### Local: two people
+
+**Person 9783: probability 0.85** (23 years old, 6 priors, felony charge, male; he did reoffend)
+- **SHAP** (from the average probability of 0.49): his 6 priors add +0.19, and being young adds about +0.15 in total (`age_cat` +0.10, `age` +0.04). The charge (+0.02) and sex (+0.01) barely matter.
+- **LIME** (fidelity R² 0.68): "priors_count > 4" (+0.37), "age ≤ 25" (+0.14) and "age_cat = Less than 25" (+0.13) push the probability up; "juv_fel_count ≤ 0" (−0.09) pushes it down.
+
+**Person 2656: probability 0.17** (58 years old, 1 prior, felony charge, male; he did not reoffend)
+- **SHAP** (from 0.49): his age lowers the probability by about 0.20 in total (`age` −0.15, `age_cat` −0.05), and having only 1 prior lowers it by another 0.11. The other features are close to zero.
+- **LIME** (fidelity R² 0.23): "0 < priors_count ≤ 2" (−0.17), "age > 42" (−0.14), "juv_fel_count ≤ 0" (−0.12) and "age_cat = Greater than 45" (−0.07) push it down; "sex = Male" (+0.05) pushes it up a little.
+
+In plain words: the model gives person 9783 a high risk because he is young and already has several prior offences, and person 2656 a low risk because he is older and has almost no record. Both predictions were right.
+
+**Do SHAP and LIME agree?** On the main reasons, yes: for both people, priors and age decide the prediction, in the same direction. They disagree on juvenile felonies: LIME gives "no juvenile felonies" a clear negative weight (−0.09 and −0.12), while SHAP gives it almost nothing. The reason is that they compare the person with different references. SHAP compares with the average person, who also has no juvenile felonies, so having none changes nothing. LIME compares with the fake people it samples around the person, and those who break the rule have juvenile felonies. The same difference explains why LIME's weights are bigger (priors +0.37 vs +0.19 in SHAP).
+
+**Is LIME's fidelity high enough to trust it?** For person 9783 (R² 0.68), its linear model follows the pipeline reasonably well, so it is a useful second opinion. For person 2656 (R² 0.23), it is not: the linear model explains less than a quarter of how the pipeline behaves around him. There I would rely on SHAP, which for tree models is exact (base value + contributions = the model's probability).
+
+### Conclusions
+
+- **Two things drive the model: prior offences and age.** Both global methods agree on the order, and both local explanations tell the same story, which matches Week 8, when feature selection kept only `age` and `priors_count`.
+- **Importance is not the same as contribution.** Permutation importance shows what the score depends on; SHAP shows what moves each prediction. With correlated features (`age` and `age_cat`), SHAP splits the credit, while permutation importance makes each one look less important than the pair.
+- **Global and local answer different questions.** The global ranking describes the model on average; the waterfall explains one person, which is what a judge or the person themselves would need to see.
+- **LIME must be checked before it is trusted.** Its explanation depends on a local linear approximation, and its fidelity R² says how good that approximation is; SHAP is exact for tree models.
+- **Race is not a feature, but the explanations don't show whether the model uses a proxy for it.** That would need the SHAP values compared across race groups (one of the optional challenges).
+
+**Final reported result:** XGBoost (untuned) with all 10 features, median imputation and no anomaly score reached a ROC-AUC of 0.724 ± 0.017. Its predictions are driven mainly by `priors_count` (permutation importance 0.146, mean |SHAP| 0.140), followed by `age` and `age_cat`.
+
+
 # WEEK 11 PROGRESS
 
 ## Outliers and the anomaly score

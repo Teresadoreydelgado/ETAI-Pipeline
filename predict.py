@@ -16,17 +16,13 @@ from src.preprocessing import clean_dataset, split_features_target
 
 
 def predict(df: pd.DataFrame, pipeline, config: dict) -> pd.DataFrame:
-    """Returns each person's id, predicted probability and binary prediction using a 0.5 threshold."""
+    """Returns the id, the probability of the positive class and the prediction (at 0.5) for every row."""
     clean = clean_dataset(df, config["diagnostics"])
     X, _, _ = split_features_target(clean, config["data"], config["preprocessing"]["mnar_indicator_sources"])
-
     probability = pipeline.predict_proba(X)[:, 1]
-
-    return pd.DataFrame({
-        "id": df[config["diagnostics"]["id_column"]],
-        "probability": probability,
-        "prediction": (probability >= 0.5).astype(int)
-    })
+    return pd.DataFrame({"id": df[config["diagnostics"]["id_column"]],
+                         "probability": probability,
+                         "prediction": (probability >= 0.5).astype(int)})
 
 
 if __name__ == "__main__":
@@ -37,9 +33,7 @@ if __name__ == "__main__":
 
     with open("config.yaml") as f:
         config = yaml.safe_load(f)
-
     pipeline = joblib.load(config["output"]["model_path"])
     predictions = predict(pd.read_csv(args.input), pipeline, config)
     predictions.to_csv(args.output, index=False)
-
     print(f"{len(predictions)} rows predicted -> {args.output}")
